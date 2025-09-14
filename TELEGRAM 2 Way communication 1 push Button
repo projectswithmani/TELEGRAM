@@ -1,0 +1,162 @@
+#include <WiFi.h>               
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>  
+#include <ArduinoJson.h>
+#include <UniversalTelegramBot.h>
+
+// Wi-Fi credentials
+const char* ssid = "pwm";
+const char* password = "12345678";
+
+// Telegram Bot Token and Chat ID
+#define BOT_TOKEN "8406531820:AAGfsvf3lXTTlIJNtD4zDWik280jxBKL2dk"
+#define CHAT_ID 1450410734
+
+// LCD setup (address 0x27, 16x2)
+LiquidCrystal_I2C lcd(0x27, 16, 2);  
+
+// WiFi SSL client
+WiFiSSLClient client;
+
+// Telegram bot instance
+UniversalTelegramBot bot(BOT_TOKEN, client);
+
+// To keep track of last message
+int lastMessageId = 0;
+
+// Push button
+const int buttonPin = 12;
+int lastButtonState = HIGH;
+unsigned long buttonPressTime = 0;
+bool longPressTriggered = false;
+
+// Buzzer pin
+const int buzzerPin = 13;
+
+// For flicker-free display
+String lastDisplayedText = "";
+
+void setup() {
+  Serial.begin(115200);
+
+  // Initialize LCD
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("Starting...");
+
+  // Button and buzzer pins
+  pinMode(buttonPin, INPUT_PULLUP);
+  pinMode(buzzerPin, OUTPUT);
+  digitalWrite(buzzerPin, LOW);
+
+  // Connect to WiFi
+  lcd.setCursor(0, 1);
+  lcd.print("WiFi connecting");
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  lcd.clear();
+  lcd.setCursor(0,0);
+  lcd.print("WiFi Connected");
+  delay(1000);
+  lcd.clear();
+}
+
+void loop() {
+  // Check Telegram messages
+  int numNewMessages = bot.getUpdates(lastMessageId);
+  for (int i = 0; i < numNewMessages; i++) {
+    String chat_id = String(bot.messages[i].chat_id);
+    String text = bot.messages[i].text;
+
+    if (chat_id.toInt() == CHAT_ID && text != lastDisplayedText) {
+      Serial.println("Message received: " + text);
+
+      // Clear LCD for new message
+      lcd.clear();
+
+      // Display on LCD without flicker
+      lcd.setCursor(0,0);
+      if (text.length() > 16) {
+        lcd.print(text.substring(0,16));
+        lcd.setCursor(0,1);
+        if (text.length() > 32) lcd.print(text.substring(16,32));
+        else {
+          lcd.print(text.substring(16));
+          lcd.print("                ");
+        }
+      } else {
+        lcd.print(text);
+        lcd.setCursor(0,1);
+        lcd.print("                ");
+      }
+
+      // Buzzer for incoming message
+      digitalWrite(buzzerPin, HIGH);
+      delay(200);
+      digitalWrite(buzzerPin, LOW);
+
+      lastDisplayedText = text;
+    }
+
+    lastMessageId = bot.messages[i].update_id + 1;
+  }
+
+  // Check push button
+  int buttonState = digitalRead(buttonPin);
+  unsigned long currentTime = millis();
+
+  if (buttonState == LOW && lastButtonState == HIGH) {
+    // Button just pressed
+    buttonPressTime = currentTime;
+    longPressTriggered = false;
+  }
+
+  if (buttonState == LOW && !longPressTriggered) {
+    // Check for long press (5 sec)
+    if (currentTime - buttonPressTime >= 3000) {
+      bot.sendMessage(String(CHAT_ID), "Hurry I am in danger", "");
+      Serial.println("Sent: Hurry I am in danger");
+      lcd.clear();
+      lcd.setCursor(0,0);
+      lcd.print("!!!DANGER MSG!!! ");
+      lcd.setCursor(0,1);
+      lcd.print("                ");
+
+      // Buzzer longer for danger
+      for (int i=0; i<3; i++) {
+        digitalWrite(buzzerPin, HIGH);
+        delay(200);
+        digitalWrite(buzzerPin, LOW);
+        delay(100);
+      }
+
+      longPressTriggered = true; // Prevent multiple sends
+    }
+  }
+
+  if (buttonState == HIGH && lastButtonState == LOW) {
+    // Button released
+    if (!longPressTriggered) {
+      // Short press → send "Yes I am OK"
+      bot.sendMessage(String(CHAT_ID), "Yes I am OK", "");
+      Serial.println("Sent: Yes I am OK");
+      lcd.clear();
+      lcd.setCursor(0,0);
+      lcd.print("Sent OK msg      ");
+      lcd.setCursor(0,1);
+      lcd.print("                ");
+
+      // Buzzer for outgoing message
+      digitalWrite(buzzerPin, HIGH);
+      delay(200);
+      digitalWrite(buzzerPin, LOW);
+    }
+  }
+
+  lastButtonState = buttonState;
+  delay(100);
+}
